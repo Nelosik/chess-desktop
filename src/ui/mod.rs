@@ -1,0 +1,134 @@
+mod layout;
+mod paint;
+mod wndproc;
+
+pub use layout::{TitlebarAction, BAR_HEIGHT_LOGICAL};
+
+use crate::app::AppEvent;
+use crate::config::BoardTheme;
+use layout::{compute_hitboxes, HitId};
+use std::ffi::c_void;
+use tao::event_loop::EventLoopProxy;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{InvalidateRect, HFONT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, MoveWindow, RegisterClassW, SetWindowLongPtrW, CS_DBLCLKS, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, HMENU, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+};
+use windows_core::w;
+use wndproc::{state_mut, wnd_proc, TitlebarState};
+
+pub struct NativeTitlebar {
+    hwnd: HWND,
+}
+
+impl NativeTitlebar {
+    pub fn new(
+        parent_hwnd: isize,
+        width: u32,
+        scale: f64,
+        maximized: bool,
+        hide_elo: bool,
+        muted: bool,
+        board_theme: BoardTheme,
+        proxy: EventLoopProxy<AppEvent>,
+    ) -> Self {
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let class_name = w!("ChessRsNativeTitlebar");
+
+            let wc = WNDCLASSW {
+                style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinst.into(),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            let bar_h = (BAR_HEIGHT_LOGICAL * scale).round().max(1.0) as i32;
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                class_name,
+                w!(""),
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                0,
+                0,
+                width as i32,
+                bar_h,
+                HWND(parent_hwnd as *mut c_void),
+                HMENU::default(),
+                hinst,
+                None,
+            )
+            .expect("failed to create titlebar window");
+
+            let mut state = Box::new(TitlebarState {
+                proxy,
+                scale,
+                active_analysis: false,
+                maximized,
+                hide_elo,
+                muted,
+                board_theme,
+                hovered: HitId::None,
+                tracking_mouse: false,
+                hitboxes: Vec::with_capacity(14),
+                font_regular: HFONT::default(),
+                font_medium: HFONT::default(),
+            });
+            state.rebuild_fonts();
+            compute_hitboxes(width as i32, bar_h, scale, &mut state.hitboxes);
+
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
+            let _ = InvalidateRect(hwnd, None, false);
+
+            Self { hwnd }
+        }
+    }
+
+    pub fn resize(&self, width: u32, scale: f64) {
+        unsafe {
+            let bar_h = (BAR_HEIGHT_LOGICAL * scale).round().max(1.0) as i32;
+            let _ = MoveWindow(self.hwnd, 0, 0, width as i32, bar_h, true);
+            if let Some(st) = state_mut(self.hwnd) {
+                if (st.scale - scale).abs() > 0.01 {
+                    st.scale = scale;
+                    st.rebuild_fonts();
+                }
+                compute_hitboxes(width as i32, bar_h, scale, &mut st.hitboxes);
+            }
+            let _ = InvalidateRect(self.hwnd, None, false);
+        }
+    }
+
+    pub fn set_active_analysis(&self, active: bool) {
+        self.update(|st| st.active_analysis = active);
+    }
+
+    pub fn set_maximized(&self, maximized: bool) {
+        self.update(|st| st.maximized = maximized);
+    }
+
+    pub fn set_hide_elo(&self, hide_elo: bool) {
+        self.update(|st| st.hide_elo = hide_elo);
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        self.update(|st| st.muted = muted);
+    }
+
+    pub fn set_board_theme(&self, theme: BoardTheme) {
+        self.update(|st| st.board_theme = theme);
+    }
+
+    fn update(&self, f: impl FnOnce(&mut TitlebarState)) {
+        unsafe {
+            if let Some(st) = state_mut(self.hwnd) {
+                f(st);
+                let _ = InvalidateRect(self.hwnd, None, false);
+            }
+        }
+    }
+}
