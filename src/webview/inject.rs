@@ -14,32 +14,6 @@ pub const INIT_SCRIPT: &str = r#"
   const host = location.hostname;
   const isChessCom = host.endsWith('chess.com');
   const isChessigma = host.endsWith('chessigma.com');
-  const isAuthPage =
-    host.endsWith('accounts.google.com') ||
-    host.endsWith('appleid.apple.com') ||
-    host.endsWith('facebook.com');
-
-  if (isAuthPage) {
-    const mountExternalLogin = () => {
-      if (document.getElementById('chess-rs-ext-login')) return;
-      const btn = document.createElement('button');
-      btn.id = 'chess-rs-ext-login';
-      btn.type = 'button';
-      btn.textContent = 'Open in External Browser';
-      btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;padding:10px 16px;border-radius:8px;border:1px solid #3a3631;background:#1c1a18;color:#efe9de;font-family:"Segoe UI",system-ui,sans-serif;font-size:13px;font-weight:500;cursor:pointer;';
-      btn.addEventListener('mouseenter', () => { btn.style.background = '#262421'; });
-      btn.addEventListener('mouseleave', () => { btn.style.background = '#1c1a18'; });
-      btn.addEventListener('click', () => {
-        try { window.ipc.postMessage('open:external:' + location.href); } catch (_) {}
-      });
-      (document.body || document.documentElement).appendChild(btn);
-    };
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', mountExternalLogin);
-    } else {
-      mountExternalLogin();
-    }
-  }
 
   if (isChessigma) {
     const SIGMA_CSS = `
