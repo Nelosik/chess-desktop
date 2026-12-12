@@ -26,12 +26,13 @@ mod win_impl {
     use tao::event_loop::EventLoopProxy;
     use tao::platform::windows::WindowExtWindows;
     use tao::window::Window;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Gdi::{InvalidateRect, HFONT};
+    use windows::Win32::Foundation::{COLORREF, HWND};
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect, HFONT};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, MoveWindow, RegisterClassW, SetWindowLongPtrW, CS_DBLCLKS, CS_HREDRAW,
-        CS_VREDRAW, GWLP_USERDATA, HMENU, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+        CreateWindowExW, MoveWindow, RegisterClassW, SetClassLongPtrW, SetWindowLongPtrW,
+        CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GCLP_HBRBACKGROUND, GWLP_USERDATA, HMENU, WNDCLASSW,
+        WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
     };
     use windows_core::w;
 
@@ -53,6 +54,12 @@ mod win_impl {
             let scale = window.scale_factor();
 
             unsafe {
+                let dark_bg = CreateSolidBrush(COLORREF(0x0018_1A1C));
+                SetClassLongPtrW(
+                    HWND(parent_hwnd as *mut c_void),
+                    GCLP_HBRBACKGROUND,
+                    dark_bg.0 as isize,
+                );
                 let hinst = GetModuleHandleW(None).unwrap_or_default();
                 let class_name = w!("ChessRsNativeTitlebar");
 

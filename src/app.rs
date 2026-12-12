@@ -388,16 +388,6 @@ impl App {
     fn switch_tab(&mut self, target: Tab) {
         let rect = content_rect(self.window.inner_size(), self.window.scale_factor());
 
-        if self.active_tab != target {
-            if let Some(current) = &self.tabs[self.active_tab.index()] {
-                let _ = current.set_visible(false);
-                match self.active_tab {
-                    Tab::Home => adblock::set_memory_low(current),
-                    Tab::Analysis => adblock::suspend(current),
-                }
-            }
-        }
-
         if self.tabs[target.index()].is_none() {
             if let Ok(view) = build_tab(
                 target,
@@ -435,6 +425,16 @@ impl App {
             }
         }
 
+        if self.active_tab != target {
+            if let Some(current) = &self.tabs[self.active_tab.index()] {
+                let _ = current.set_visible(false);
+                match self.active_tab {
+                    Tab::Home => adblock::set_memory_low(current),
+                    Tab::Analysis => adblock::suspend(current),
+                }
+            }
+        }
+
         self.active_tab = target;
         let route = match target {
             Tab::Home => ActiveRoute::Home,
@@ -461,12 +461,20 @@ fn content_rect(size: PhysicalSize<u32>, scale: f64) -> Rect {
 fn open_in_external_browser(url: &str) {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows_core::{w, HSTRING, PCWSTR};
+        let url_w = HSTRING::from(url);
+        unsafe {
+            let _ = ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(url_w.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
     }
     #[cfg(target_os = "linux")]
     {

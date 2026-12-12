@@ -25,7 +25,7 @@ public final class PageScripts {
     public static final String CLEANUP_SCRIPT =
         "(() => {"
         + "const host = location.hostname;"
-        + "const isAuth = (host.endsWith('chess.com') && (location.pathname.startsWith('/login') || location.pathname.startsWith('/register'))) || host.endsWith('accounts.google.com') || host.endsWith('appleid.apple.com') || host.endsWith('facebook.com');"
+        + "const isAuth = host.endsWith('accounts.google.com') || host.endsWith('appleid.apple.com') || host.endsWith('facebook.com');"
         + "if (isAuth && !document.getElementById('chess-rs-ext-login')) {"
         + "  const b = document.createElement('button');"
         + "  b.id = 'chess-rs-ext-login'; b.type = 'button'; b.textContent = 'Open in Browser';"
