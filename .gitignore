@@ -1,5 +1,7 @@
 /target
+/android/build
 *.exe
+*.apk
 *.lnk
 *.pdb
 .DS_Store
