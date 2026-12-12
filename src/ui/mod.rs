@@ -2,7 +2,7 @@ mod layout;
 mod paint;
 mod wndproc;
 
-pub use layout::{TitlebarAction, BAR_HEIGHT_LOGICAL};
+pub use layout::{ActiveRoute, TitlebarAction, BAR_HEIGHT_LOGICAL};
 
 use crate::app::AppEvent;
 use crate::config::BoardTheme;
@@ -67,7 +67,7 @@ impl NativeTitlebar {
             let mut state = Box::new(TitlebarState {
                 proxy,
                 scale,
-                active_analysis: false,
+                active_route: ActiveRoute::Home,
                 maximized,
                 hide_elo,
                 muted,
@@ -103,8 +103,8 @@ impl NativeTitlebar {
         }
     }
 
-    pub fn set_active_analysis(&self, active: bool) {
-        self.update(|st| st.active_analysis = active);
+    pub fn set_active_route(&self, route: ActiveRoute) {
+        self.update(|st| st.active_route = route);
     }
 
     pub fn set_maximized(&self, maximized: bool) {

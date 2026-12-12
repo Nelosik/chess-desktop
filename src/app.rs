@@ -1,6 +1,14 @@
 use crate::config::{AppConfig, BoardTheme};
-use crate::ui::{NativeTitlebar, TitlebarAction, BAR_HEIGHT_LOGICAL};
+use crate::ui::{ActiveRoute, NativeTitlebar, TitlebarAction, BAR_HEIGHT_LOGICAL};
 use crate::webview::{adblock, build_tab, chessigma_url, inject, profile_dir, Tab};
+
+const CHESSIGMA_OPENINGS_URL: &str = "https://www.chessigma.com/openings";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SigmaPage {
+    Games,
+    Openings,
+}
 use std::thread;
 use std::time::Duration;
 use tao::dpi::{PhysicalPosition, PhysicalSize};
@@ -25,6 +33,7 @@ pub struct App {
     web_context: WebContext,
     tabs: [Option<WebView>; 2],
     active_tab: Tab,
+    sigma_page: SigmaPage,
     config: AppConfig,
     proxy: EventLoopProxy<AppEvent>,
     is_minimized: bool,
@@ -77,6 +86,7 @@ impl App {
             web_context,
             tabs: [Some(home), None],
             active_tab: Tab::Home,
+            sigma_page: SigmaPage::Games,
             config,
             proxy,
             is_minimized: false,
@@ -205,7 +215,7 @@ impl App {
                 self.config.username = clean.clone();
                 self.config.save();
                 if let Some(analysis) = &self.tabs[Tab::Analysis.index()] {
-                    if self.analysis_user != clean {
+                    if self.sigma_page == SigmaPage::Games && self.analysis_user != clean {
                         self.analysis_user = clean.clone();
                         adblock::resume(analysis);
                         let _ = analysis.load_url(&chessigma_url(&clean));
@@ -217,21 +227,23 @@ impl App {
 
         match message {
             "open:chessigma" => {
-                self.switch_tab(Tab::Analysis);
+                self.open_sigma_page(SigmaPage::Games, false);
                 if let Some(analysis) = &self.tabs[Tab::Analysis.index()] {
                     let _ = analysis.evaluate_script(inject::REFRESH_CHESSIGMA_JS);
                 }
             }
             "game:finished" => {
-                if let Some(analysis) = &self.tabs[Tab::Analysis.index()] {
-                    adblock::resume(analysis);
-                    let _ = analysis.evaluate_script(inject::REFRESH_CHESSIGMA_JS);
-                    if self.active_tab != Tab::Analysis {
-                        let proxy = self.proxy.clone();
-                        thread::spawn(move || {
-                            thread::sleep(Duration::from_millis(4500));
-                            let _ = proxy.send_event(AppEvent::SuspendAnalysisIfHidden);
-                        });
+                if self.sigma_page == SigmaPage::Games {
+                    if let Some(analysis) = &self.tabs[Tab::Analysis.index()] {
+                        adblock::resume(analysis);
+                        let _ = analysis.evaluate_script(inject::REFRESH_CHESSIGMA_JS);
+                        if self.active_tab != Tab::Analysis {
+                            let proxy = self.proxy.clone();
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(4500));
+                                let _ = proxy.send_event(AppEvent::SuspendAnalysisIfHidden);
+                            });
+                        }
                     }
                 }
             }
@@ -282,15 +294,16 @@ impl App {
                 }
             }
             TitlebarAction::NavAnalysis => {
-                self.switch_tab(Tab::Analysis);
+                self.open_sigma_page(SigmaPage::Games, false);
             }
             TitlebarAction::AnalysisReset => {
-                self.switch_tab(Tab::Analysis);
-                if let Some(analysis) = &self.tabs[Tab::Analysis.index()] {
-                    let url = chessigma_url(&self.config.username);
-                    self.analysis_user = self.config.username.clone();
-                    let _ = analysis.load_url(&url);
-                }
+                self.open_sigma_page(SigmaPage::Games, true);
+            }
+            TitlebarAction::NavOpenings => {
+                self.open_sigma_page(SigmaPage::Openings, false);
+            }
+            TitlebarAction::OpeningsReset => {
+                self.open_sigma_page(SigmaPage::Openings, true);
             }
             TitlebarAction::CycleBoardTheme => {
                 self.config.board_theme = self.config.board_theme.next();
@@ -342,6 +355,26 @@ impl App {
         self.config.save();
     }
 
+    fn open_sigma_page(&mut self, page: SigmaPage, force_reload: bool) {
+        let needs_nav = force_reload || self.sigma_page != page;
+        self.sigma_page = page;
+        self.switch_tab(Tab::Analysis);
+
+        if needs_nav {
+            if let Some(view) = &self.tabs[Tab::Analysis.index()] {
+                match page {
+                    SigmaPage::Games => {
+                        self.analysis_user = self.config.username.clone();
+                        let _ = view.load_url(&chessigma_url(&self.config.username));
+                    }
+                    SigmaPage::Openings => {
+                        let _ = view.load_url(CHESSIGMA_OPENINGS_URL);
+                    }
+                }
+            }
+        }
+    }
+
     fn switch_tab(&mut self, target: Tab) {
         let rect = content_rect(self.window.inner_size(), self.window.scale_factor());
 
@@ -385,6 +418,7 @@ impl App {
             let _ = view.focus();
 
             if target == Tab::Analysis
+                && self.sigma_page == SigmaPage::Games
                 && !self.config.username.is_empty()
                 && self.analysis_user != self.config.username
             {
@@ -394,7 +428,14 @@ impl App {
         }
 
         self.active_tab = target;
-        self.titlebar.set_active_analysis(target == Tab::Analysis);
+        let route = match target {
+            Tab::Home => ActiveRoute::Home,
+            Tab::Analysis => match self.sigma_page {
+                SigmaPage::Games => ActiveRoute::Analysis,
+                SigmaPage::Openings => ActiveRoute::Openings,
+            },
+        };
+        self.titlebar.set_active_route(route);
     }
 }
 

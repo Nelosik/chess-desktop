@@ -1,12 +1,12 @@
 use crate::config::BoardTheme;
-use crate::ui::layout::HitId;
+use crate::ui::layout::{ActiveRoute, HitId};
 use crate::ui::wndproc::TitlebarState;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
     DeleteObject, DrawTextW, Ellipse, FillRect, GetStockObject, LineTo, MoveToEx, RoundRect,
-    SelectObject, SetBkMode, SetTextColor, DRAW_TEXT_FORMAT, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
-    HBRUSH, HDC, HPEN, NULL_BRUSH, PS_SOLID, SRCCOPY, TRANSPARENT,
+    SelectObject, SetBkMode, SetTextColor, DRAW_TEXT_FORMAT, DT_CENTER, DT_LEFT, DT_SINGLELINE,
+    DT_VCENTER, HBRUSH, HDC, HPEN, NULL_BRUSH, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
@@ -107,9 +107,10 @@ pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
                     _ => {}
                 }
             }
-            HitId::Home | HitId::Analysis => {
-                let active = (hb.id == HitId::Home && !st.active_analysis)
-                    || (hb.id == HitId::Analysis && st.active_analysis);
+            HitId::Home | HitId::Analysis | HitId::Openings => {
+                let active = (hb.id == HitId::Home && st.active_route == ActiveRoute::Home)
+                    || (hb.id == HitId::Analysis && st.active_route == ActiveRoute::Analysis)
+                    || (hb.id == HitId::Openings && st.active_route == ActiveRoute::Openings);
                 if active {
                     fill_round_rect(mem_dc, r, rad, bg_raised, bg_raised);
                     draw_line(mem_dc, r.left + rad, r.top, r.right - rad, r.top, top_hi, 1);
@@ -125,7 +126,11 @@ pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
                     right: r.right,
                     bottom: r.bottom,
                 };
-                let label = if hb.id == HitId::Home { "Home" } else { "Analysis" };
+                let label = match hb.id {
+                    HitId::Home => "Home",
+                    HitId::Analysis => "Analysis",
+                    _ => "Openings",
+                };
                 draw_text_str(mem_dc, label, &mut tr);
             }
             HitId::BoardTheme => {
@@ -159,19 +164,13 @@ pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
                 if st.hide_elo {
                     fill_round_rect(mem_dc, r, rad, bg_raised, bg_raised);
                     draw_line(mem_dc, r.left + rad, r.top, r.right - rad, r.top, top_hi, 1);
-                    draw_filled_circle(mem_dc, r.left + s(10.0), rcy, s(2.5), accent);
                 } else if hovered {
                     fill_round_rect(mem_dc, r, rad, bg_hover, bg_hover);
                 }
-                SelectObject(mem_dc, st.font_regular);
+                SelectObject(mem_dc, if st.hide_elo { st.font_medium } else { st.font_regular });
                 SetTextColor(mem_dc, if st.hide_elo || hovered { txt_pri } else { txt_mut });
-                let mut tr = RECT {
-                    left: r.left + if st.hide_elo { s(17.0) } else { s(8.0) },
-                    top: r.top,
-                    right: r.right,
-                    bottom: r.bottom,
-                };
-                draw_text_str(mem_dc, "Hide ELO", &mut tr);
+                let mut tr = r;
+                draw_text_centered(mem_dc, "Hide ELO", &mut tr);
             }
             HitId::Mute => {
                 if st.muted {
@@ -326,5 +325,15 @@ unsafe fn draw_text_str(hdc: HDC, text: &str, rc: &mut RECT) {
         &mut wide,
         rc,
         DRAW_TEXT_FORMAT(DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0),
+    );
+}
+
+unsafe fn draw_text_centered(hdc: HDC, text: &str, rc: &mut RECT) {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    let _ = DrawTextW(
+        hdc,
+        &mut wide,
+        rc,
+        DRAW_TEXT_FORMAT(DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0),
     );
 }

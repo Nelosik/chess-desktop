@@ -3,6 +3,13 @@ use windows::Win32::Foundation::RECT;
 pub const BAR_HEIGHT_LOGICAL: f64 = 40.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveRoute {
+    Home,
+    Analysis,
+    Openings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitlebarAction {
     Drag,
     Minimize,
@@ -15,6 +22,8 @@ pub enum TitlebarAction {
     HomeReset,
     NavAnalysis,
     AnalysisReset,
+    NavOpenings,
+    OpeningsReset,
     CycleBoardTheme,
     ToggleElo,
     ToggleMute,
@@ -29,6 +38,7 @@ pub enum HitId {
     Reload,
     Home,
     Analysis,
+    Openings,
     BoardTheme,
     HideElo,
     Mute,
@@ -100,7 +110,19 @@ pub fn compute_hitboxes(width: i32, height: i32, scale: f64, out: &mut Vec<HitBo
             bottom,
         },
     });
-    let left_end = x + analysis_w;
+    x += analysis_w + gap;
+
+    let openings_w = s(84.0);
+    out.push(HitBox {
+        id: HitId::Openings,
+        rect: RECT {
+            left: x,
+            top,
+            right: x + openings_w,
+            bottom,
+        },
+    });
+    let left_end = x + openings_w;
 
     let win_w = s(44.0);
     let close_l = width - win_w;
@@ -148,7 +170,7 @@ pub fn compute_hitboxes(width: i32, height: i32, scale: f64, out: &mut Vec<HitBo
     });
     rx -= gap;
 
-    let elo_w = s(76.0);
+    let elo_w = s(68.0);
     rx -= elo_w;
     out.push(HitBox {
         id: HitId::HideElo,

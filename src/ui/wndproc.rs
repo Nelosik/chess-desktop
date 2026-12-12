@@ -1,6 +1,6 @@
 use crate::app::AppEvent;
 use crate::config::BoardTheme;
-use crate::ui::layout::{hit_test, HitBox, HitId, TitlebarAction};
+use crate::ui::layout::{hit_test, ActiveRoute, HitBox, HitId, TitlebarAction};
 use crate::ui::paint::paint_titlebar;
 use tao::event_loop::EventLoopProxy;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -24,7 +24,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 pub struct TitlebarState {
     pub proxy: EventLoopProxy<AppEvent>,
     pub scale: f64,
-    pub active_analysis: bool,
+    pub active_route: ActiveRoute,
     pub maximized: bool,
     pub hide_elo: bool,
     pub muted: bool,
@@ -147,6 +147,7 @@ pub unsafe extern "system" fn wnd_proc(
                     HitId::Reload => Some(TitlebarAction::Reload),
                     HitId::Home => Some(TitlebarAction::NavHome),
                     HitId::Analysis => Some(TitlebarAction::NavAnalysis),
+                    HitId::Openings => Some(TitlebarAction::NavOpenings),
                     HitId::BoardTheme => Some(TitlebarAction::CycleBoardTheme),
                     HitId::HideElo => Some(TitlebarAction::ToggleElo),
                     HitId::Mute => Some(TitlebarAction::ToggleMute),
@@ -166,6 +167,7 @@ pub unsafe extern "system" fn wnd_proc(
                     HitId::Drag => Some(TitlebarAction::Maximize),
                     HitId::Home => Some(TitlebarAction::HomeReset),
                     HitId::Analysis => Some(TitlebarAction::AnalysisReset),
+                    HitId::Openings => Some(TitlebarAction::OpeningsReset),
                     _ => None,
                 };
                 if let Some(act) = action {

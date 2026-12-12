@@ -5,8 +5,8 @@ Lightweight Windows desktop client for Chess.com with built-in Chessigma analysi
 ## Features
 
 - Native Win32 custom titlebar (~530 KB binary, no extra browser frame for the top bar)
-- Instant switching between Chess.com (`Home`) and cleaned Chessigma (`Analysis`)
-- Double-click `Home` or `Analysis` to jump straight back to the main page
+- Instant switching between Chess.com (`Home`) and cleaned Chessigma (`Analysis` & `Openings` sharing one WebView)
+- Double-click `Home`, `Analysis`, or `Openings` to jump straight back to its main page
 - Network-level ad and tracker blocking via WebView2 COM filters
 - Permanent removal of Chess.com ads and Upgrade / Diamond upsell banners
 - Cleaned Chessigma view showing recent games and board analysis only
