@@ -228,6 +228,13 @@ impl App {
             return;
         }
 
+        if let Some(url) = message.strip_prefix("open:external:") {
+            if url.starts_with("https://") || url.starts_with("http://") {
+                open_in_external_browser(url);
+            }
+            return;
+        }
+
         match message {
             "open:chessigma" => {
                 self.open_sigma_page(SigmaPage::Games, false);
@@ -448,5 +455,21 @@ fn content_rect(size: PhysicalSize<u32>, scale: f64) -> Rect {
     Rect {
         position: Position::Physical(PhysicalPosition::new(0, bar_h as i32)),
         size: Size::Physical(PhysicalSize::new(width, height)),
+    }
+}
+
+fn open_in_external_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 }

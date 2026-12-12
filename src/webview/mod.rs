@@ -78,6 +78,9 @@ pub fn build_tab(
         .with_visible(visible)
         .with_background_color(tab.background())
         .with_devtools(false)
+        .with_user_agent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
         .with_initialization_script(inject::INIT_SCRIPT)
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(AppEvent::ContentIpc(req.into_body()));

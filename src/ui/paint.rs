@@ -1,17 +1,213 @@
 use crate::config::BoardTheme;
 use crate::ui::layout::{ActiveRoute, HitId};
 use crate::ui::wndproc::TitlebarState;
+use std::ffi::c_void;
+use std::mem::size_of;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, Ellipse, FillRect, GetStockObject, LineTo, MoveToEx, RoundRect,
-    SelectObject, SetBkMode, SetTextColor, DRAW_TEXT_FORMAT, DT_CENTER, DT_LEFT, DT_SINGLELINE,
-    DT_VCENTER, HBRUSH, HDC, HPEN, NULL_BRUSH, PS_SOLID, SRCCOPY, TRANSPARENT,
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, DrawTextW, SelectObject,
+    SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    DRAW_TEXT_FORMAT, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-    COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
+const PAWN_64: &[u8] = include_bytes!("../../assets/pawn_64.rgba");
+
+#[derive(Clone, Copy)]
+struct Rgb(u8, u8, u8);
+
+impl Rgb {
+    const fn to_colorref(self) -> COLORREF {
+        COLORREF((self.0 as u32) | ((self.1 as u32) << 8) | ((self.2 as u32) << 16))
+    }
+}
+
+struct Canvas<'a> {
+    pixels: &'a mut [u8],
+    w: i32,
+    h: i32,
+}
+
+impl<'a> Canvas<'a> {
+    fn clear(&mut self, c: Rgb) {
+        for px in self.pixels.chunks_exact_mut(4) {
+            px[0] = c.2;
+            px[1] = c.1;
+            px[2] = c.0;
+            px[3] = 255;
+        }
+    }
+
+    #[inline]
+    fn blend(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h || a <= 0.002 {
+            return;
+        }
+        let a = a.min(1.0);
+        let idx = ((y * self.w + x) * 4) as usize;
+        let inv = 1.0 - a;
+        self.pixels[idx] = (self.pixels[idx] as f32 * inv + c.2 as f32 * a + 0.5) as u8;
+        self.pixels[idx + 1] = (self.pixels[idx + 1] as f32 * inv + c.1 as f32 * a + 0.5) as u8;
+        self.pixels[idx + 2] = (self.pixels[idx + 2] as f32 * inv + c.0 as f32 * a + 0.5) as u8;
+    }
+
+    fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgb) {
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = (x + w).min(self.w);
+        let y1 = (y + h).min(self.h);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let idx = ((py * self.w + px) * 4) as usize;
+                self.pixels[idx] = c.2;
+                self.pixels[idx + 1] = c.1;
+                self.pixels[idx + 2] = c.0;
+            }
+        }
+    }
+
+    fn round_rect(&mut self, r: RECT, rad: f32, c: Rgb) {
+        let x0 = r.left as f32;
+        let y0 = r.top as f32;
+        let x1 = r.right as f32;
+        let y1 = r.bottom as f32;
+        let cx = (x0 + x1) * 0.5;
+        let cy = (y0 + y1) * 0.5;
+        let hx = (x1 - x0) * 0.5 - rad;
+        let hy = (y1 - y0) * 0.5 - rad;
+
+        let min_x = (r.left - 1).max(0);
+        let max_x = (r.right + 1).min(self.w);
+        let min_y = (r.top - 1).max(0);
+        let max_y = (r.bottom + 1).min(self.h);
+
+        for py in min_y..max_y {
+            let fy = py as f32 + 0.5 - cy;
+            let qy = fy.abs() - hy;
+            for px in min_x..max_x {
+                let fx = px as f32 + 0.5 - cx;
+                let qx = fx.abs() - hx;
+                let ox = qx.max(0.0);
+                let oy = qy.max(0.0);
+                let dist = (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - rad;
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.blend(px, py, c, cov);
+                }
+            }
+        }
+    }
+
+    fn circle(&mut self, cx: f32, cy: f32, rad: f32, c: Rgb) {
+        let min_x = (cx - rad - 1.5).floor() as i32;
+        let max_x = (cx + rad + 1.5).ceil() as i32;
+        let min_y = (cy - rad - 1.5).floor() as i32;
+        let max_y = (cy + rad + 1.5).ceil() as i32;
+        for py in min_y..=max_y {
+            let dy = py as f32 + 0.5 - cy;
+            for px in min_x..=max_x {
+                let dx = px as f32 + 0.5 - cx;
+                let dist = (dx * dx + dy * dy).sqrt() - rad;
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.blend(px, py, c, cov);
+                }
+            }
+        }
+    }
+
+    fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, c: Rgb) {
+        let half = thickness * 0.5;
+        let pad = half + 1.5;
+        let min_x = x1.min(x2) - pad;
+        let max_x = x1.max(x2) + pad;
+        let min_y = y1.min(y2) - pad;
+        let max_y = y1.max(y2) + pad;
+
+        let vx = x2 - x1;
+        let vy = y2 - y1;
+        let len2 = (vx * vx + vy * vy).max(1e-6);
+
+        for py in (min_y.floor() as i32)..=(max_y.ceil() as i32) {
+            let fy = py as f32 + 0.5;
+            for px in (min_x.floor() as i32)..=(max_x.ceil() as i32) {
+                let fx = px as f32 + 0.5;
+                let t = (((fx - x1) * vx + (fy - y1) * vy) / len2).clamp(0.0, 1.0);
+                let dx = fx - (x1 + vx * t);
+                let dy = fy - (y1 + vy * t);
+                let dist = (dx * dx + dy * dy).sqrt() - half;
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.blend(px, py, c, cov);
+                }
+            }
+        }
+    }
+
+    fn reload_arc(&mut self, cx: f32, cy: f32, rad: f32, thickness: f32, c: Rgb) {
+        let half = thickness * 0.5;
+        let pad = rad + half + 2.0;
+        let min_x = (cx - pad).floor() as i32;
+        let max_x = (cx + pad).ceil() as i32;
+        let min_y = (cy - pad).floor() as i32;
+        let max_y = (cy + pad).ceil() as i32;
+
+        for py in min_y..=max_y {
+            let dy = py as f32 + 0.5 - cy;
+            for px in min_x..=max_x {
+                let dx = px as f32 + 0.5 - cx;
+                let ang = dy.atan2(dx);
+                if ang > -0.85 && ang < -0.05 {
+                    continue;
+                }
+                let dist = ((dx * dx + dy * dy).sqrt() - rad).abs() - half;
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    self.blend(px, py, c, cov);
+                }
+            }
+        }
+        let tip_x = cx + rad * (-0.85f32).cos();
+        let tip_y = cy + rad * (-0.85f32).sin();
+        self.line(tip_x - thickness * 1.6, tip_y - thickness * 0.2, tip_x + thickness * 0.3, tip_y + thickness * 0.3, thickness, c);
+        self.line(tip_x + thickness * 0.3, tip_y - thickness * 1.5, tip_x + thickness * 0.3, tip_y + thickness * 0.3, thickness, c);
+    }
+
+    fn blit_pawn(&mut self, dst_x: i32, dst_y: i32, dst_size: i32, tint: Rgb) {
+        let src_sz = 64.0f32;
+        let scale = src_sz / (dst_size.max(1) as f32);
+        for dy in 0..dst_size {
+            let sy0 = dy as f32 * scale;
+            let sy1 = ((dy + 1) as f32 * scale).min(src_sz);
+            let iy0 = sy0.floor() as usize;
+            let iy1 = (sy1.ceil() as usize).min(64);
+            for dx in 0..dst_size {
+                let sx0 = dx as f32 * scale;
+                let sx1 = ((dx + 1) as f32 * scale).min(src_sz);
+                let ix0 = sx0.floor() as usize;
+                let ix1 = (sx1.ceil() as usize).min(64);
+
+                let mut acc_a = 0.0f32;
+                let mut acc_w = 0.0f32;
+                for sy in iy0..iy1 {
+                    let wy = ((sy as f32 + 1.0).min(sy1) - (sy as f32).max(sy0)).max(0.0);
+                    for sx in ix0..ix1 {
+                        let wx = ((sx as f32 + 1.0).min(sx1) - (sx as f32).max(sx0)).max(0.0);
+                        let w = wx * wy;
+                        let a = PAWN_64[(sy * 64 + sx) * 4 + 3] as f32 / 255.0;
+                        acc_a += a * w;
+                        acc_w += w;
+                    }
+                }
+                if acc_w > 0.0 {
+                    let alpha = (acc_a / acc_w).clamp(0.0, 1.0);
+                    if alpha > 0.01 {
+                        self.blend(dst_x + dx, dst_y + dy, tint, alpha);
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
@@ -20,106 +216,236 @@ pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
     let w = (rc.right - rc.left).max(1);
     let h = (rc.bottom - rc.top).max(1);
 
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
     let mem_dc = CreateCompatibleDC(hdc);
-    let bmp = CreateCompatibleBitmap(hdc, w, h);
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let Ok(bmp) = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+        let _ = DeleteDC(mem_dc);
+        return;
+    };
+    if bits.is_null() {
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem_dc);
+        return;
+    }
+
     let old_bmp = SelectObject(mem_dc, bmp);
 
-    let bg_bar = rgb(28, 26, 24);
-    let bg_raised = rgb(38, 36, 33);
-    let bg_hover = rgb(43, 40, 37);
-    let hairline = rgb(46, 43, 39);
-    let top_hi = rgb(58, 54, 49);
-    let txt_pri = rgb(239, 233, 222);
-    let txt_sec = rgb(170, 163, 152);
-    let txt_mut = rgb(138, 132, 122);
-    let accent = rgb(129, 182, 76);
-    let close_red = rgb(201, 60, 55);
+    let bg_bar = Rgb(28, 26, 24);
+    let bg_raised = Rgb(38, 36, 33);
+    let bg_hover = Rgb(44, 41, 38);
+    let hairline = Rgb(46, 43, 39);
+    let top_hi = Rgb(58, 54, 49);
+    let txt_pri = Rgb(239, 233, 222);
+    let txt_sec = Rgb(170, 163, 152);
+    let txt_mut = Rgb(138, 132, 122);
+    let accent = Rgb(129, 182, 76);
+    let close_red = Rgb(201, 60, 55);
 
+    let sf = st.scale as f32;
     let s = |v: f64| (v * st.scale).round() as i32;
-    let stroke_px = (1.4 * st.scale).round().max(1.0) as i32;
-
-    let br_bg = CreateSolidBrush(bg_bar);
-    FillRect(mem_dc, &rc, br_bg);
-    let _ = DeleteObject(br_bg);
-
-    draw_line(mem_dc, 0, h - 1, w, h - 1, hairline, 1);
-    SetBkMode(mem_dc, TRANSPARENT);
-
-    let brand_x = s(14.0);
+    let stroke = (1.45 * sf).max(1.1);
     let cy = h / 2;
-    draw_pawn_emblem(mem_dc, brand_x + s(6.0), cy, st.scale, txt_pri);
+    let cyf = h as f32 * 0.5;
 
+    {
+        let buf = std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
+        let mut cv = Canvas { pixels: buf, w, h };
+        cv.clear(bg_bar);
+        cv.fill_rect(0, h - 1, w, 1, hairline);
+
+        let icon_sz = s(17.0);
+        cv.blit_pawn(s(12.0), cy - icon_sz / 2, icon_sz, txt_pri);
+
+        let sep1_x = s(12.0) + s(74.0) + s(8.0);
+        cv.fill_rect(sep1_x, cy - s(8.0), 1, s(16.0), hairline);
+        let sep2_x = sep1_x + s(8.0) + s(28.0) * 3 + s(4.0) * 3 + s(6.0);
+        cv.fill_rect(sep2_x, cy - s(8.0), 1, s(16.0), hairline);
+        let sep3_x = w - s(44.0) * 3 - s(8.0);
+        cv.fill_rect(sep3_x, cy - s(8.0), 1, s(16.0), hairline);
+
+        let rad = 6.0 * sf;
+        for hb in &st.hitboxes {
+            let hovered = st.hovered == hb.id;
+            let r = hb.rect;
+            let rcx = (r.left + r.right) as f32 * 0.5;
+            let rcy = (r.top + r.bottom) as f32 * 0.5;
+
+            match hb.id {
+                HitId::Back | HitId::Forward | HitId::Reload => {
+                    if hovered {
+                        cv.round_rect(r, rad, bg_hover);
+                    }
+                    let col = if hovered { txt_pri } else { txt_mut };
+                    let d = 3.8 * sf;
+                    match hb.id {
+                        HitId::Back => {
+                            cv.line(rcx + d * 0.55, rcy - d, rcx - d * 0.55, rcy, stroke, col);
+                            cv.line(rcx - d * 0.55, rcy, rcx + d * 0.55, rcy + d, stroke, col);
+                        }
+                        HitId::Forward => {
+                            cv.line(rcx - d * 0.55, rcy - d, rcx + d * 0.55, rcy, stroke, col);
+                            cv.line(rcx + d * 0.55, rcy, rcx - d * 0.55, rcy + d, stroke, col);
+                        }
+                        HitId::Reload => {
+                            cv.reload_arc(rcx, rcy, 4.8 * sf, stroke, col);
+                        }
+                        _ => {}
+                    }
+                }
+                HitId::Home | HitId::Analysis | HitId::Openings => {
+                    let active = (hb.id == HitId::Home && st.active_route == ActiveRoute::Home)
+                        || (hb.id == HitId::Analysis && st.active_route == ActiveRoute::Analysis)
+                        || (hb.id == HitId::Openings && st.active_route == ActiveRoute::Openings);
+                    if active {
+                        cv.round_rect(r, rad, bg_raised);
+                        cv.fill_rect(r.left + s(6.0), r.top, (r.right - r.left - s(12.0)).max(0), 1, top_hi);
+                        cv.circle(r.left as f32 + 10.0 * sf, rcy, 2.7 * sf, accent);
+                    } else if hovered {
+                        cv.round_rect(r, rad, bg_hover);
+                    }
+                }
+                HitId::BoardTheme => {
+                    let active = st.board_theme != BoardTheme::Default;
+                    if active {
+                        cv.round_rect(r, rad, bg_raised);
+                        cv.fill_rect(r.left + s(6.0), r.top, (r.right - r.left - s(12.0)).max(0), 1, top_hi);
+                    } else if hovered {
+                        cv.round_rect(r, rad, bg_hover);
+                    }
+                    let ((lr, lg, lb), (dr, dg, db)) = st.board_theme.swatch_colors();
+                    let sw = s(6.0);
+                    let sx = r.left + s(8.0);
+                    let sy = cy - sw;
+                    cv.fill_rect(sx, sy, sw, sw, Rgb(lr, lg, lb));
+                    cv.fill_rect(sx + sw, sy, sw, sw, Rgb(dr, dg, db));
+                    cv.fill_rect(sx, sy + sw, sw, sw, Rgb(dr, dg, db));
+                    cv.fill_rect(sx + sw, sy + sw, sw, sw, Rgb(lr, lg, lb));
+                }
+                HitId::HideElo => {
+                    if st.hide_elo {
+                        cv.round_rect(r, rad, bg_raised);
+                        cv.fill_rect(r.left + s(6.0), r.top, (r.right - r.left - s(12.0)).max(0), 1, top_hi);
+                    } else if hovered {
+                        cv.round_rect(r, rad, bg_hover);
+                    }
+                }
+                HitId::Mute => {
+                    if st.muted {
+                        cv.round_rect(r, rad, bg_raised);
+                        cv.fill_rect(r.left + s(6.0), r.top, (r.right - r.left - s(12.0)).max(0), 1, top_hi);
+                    } else if hovered {
+                        cv.round_rect(r, rad, bg_hover);
+                    }
+                    let col = if st.muted {
+                        accent
+                    } else if hovered {
+                        txt_pri
+                    } else {
+                        txt_mut
+                    };
+                    cv.fill_rect(rcx as i32 - s(5.0), cy - s(2.0), s(3.0), s(4.0), col);
+                    cv.line(rcx - 2.0 * sf, rcy - 2.0 * sf, rcx + 1.2 * sf, rcy - 4.8 * sf, stroke, col);
+                    cv.line(rcx + 1.2 * sf, rcy - 4.8 * sf, rcx + 1.2 * sf, rcy + 4.8 * sf, stroke, col);
+                    cv.line(rcx + 1.2 * sf, rcy + 4.8 * sf, rcx - 2.0 * sf, rcy + 2.0 * sf, stroke, col);
+                    if st.muted {
+                        cv.line(rcx + 3.2 * sf, rcy - 2.4 * sf, rcx + 7.2 * sf, rcy + 2.4 * sf, stroke, col);
+                        cv.line(rcx + 7.2 * sf, rcy - 2.4 * sf, rcx + 3.2 * sf, rcy + 2.4 * sf, stroke, col);
+                    } else {
+                        cv.line(rcx + 4.2 * sf, rcy - 2.4 * sf, rcx + 4.2 * sf, rcy + 2.4 * sf, stroke, col);
+                        cv.line(rcx + 7.0 * sf, rcy - 4.0 * sf, rcx + 7.0 * sf, rcy + 4.0 * sf, stroke, col);
+                    }
+                }
+                HitId::Minimize => {
+                    if hovered {
+                        cv.fill_rect(r.left, r.top, r.right - r.left, r.bottom - r.top - 1, bg_hover);
+                    }
+                    let col = if hovered { txt_pri } else { txt_sec };
+                    let d = 5.0 * sf;
+                    cv.line(rcx - d, cyf, rcx + d, cyf, stroke, col);
+                }
+                HitId::Maximize => {
+                    if hovered {
+                        cv.fill_rect(r.left, r.top, r.right - r.left, r.bottom - r.top - 1, bg_hover);
+                    }
+                    let col = if hovered { txt_pri } else { txt_sec };
+                    let d = 4.4 * sf;
+                    if st.maximized {
+                        let x0 = rcx - d;
+                        let y0 = cyf - d + 1.5 * sf;
+                        let x1 = x0 + d * 2.0 - 2.0 * sf;
+                        let y1 = y0 + d * 2.0 - 2.0 * sf;
+                        cv.line(x0, y0, x1, y0, stroke, col);
+                        cv.line(x1, y0, x1, y1, stroke, col);
+                        cv.line(x1, y1, x0, y1, stroke, col);
+                        cv.line(x0, y1, x0, y0, stroke, col);
+                        cv.line(rcx - d + 2.0 * sf, cyf - d - 0.5 * sf, rcx + d, cyf - d - 0.5 * sf, stroke, col);
+                        cv.line(rcx + d, cyf - d - 0.5 * sf, rcx + d, cyf + d - 2.5 * sf, stroke, col);
+                    } else {
+                        let x0 = rcx - d;
+                        let y0 = cyf - d;
+                        let x1 = rcx + d;
+                        let y1 = cyf + d;
+                        cv.line(x0, y0, x1, y0, stroke, col);
+                        cv.line(x1, y0, x1, y1, stroke, col);
+                        cv.line(x1, y1, x0, y1, stroke, col);
+                        cv.line(x0, y1, x0, y0, stroke, col);
+                    }
+                }
+                HitId::Close => {
+                    if hovered {
+                        cv.fill_rect(r.left, r.top, r.right - r.left, r.bottom - r.top - 1, close_red);
+                    }
+                    let col = if hovered { Rgb(255, 255, 255) } else { txt_sec };
+                    let d = 4.4 * sf;
+                    cv.line(rcx - d, cyf - d, rcx + d, cyf + d, stroke, col);
+                    cv.line(rcx + d, cyf - d, rcx - d, cyf + d, stroke, col);
+                }
+                HitId::Drag | HitId::None => {}
+            }
+        }
+    }
+
+    SetBkMode(mem_dc, TRANSPARENT);
     SelectObject(mem_dc, st.font_medium);
-    SetTextColor(mem_dc, txt_pri);
+    SetTextColor(mem_dc, txt_pri.to_colorref());
     let mut brand_rc = RECT {
-        left: brand_x + s(20.0),
+        left: s(34.0),
         top: 0,
-        right: brand_x + s(74.0),
+        right: s(88.0),
         bottom: h - 1,
     };
     draw_text_str(mem_dc, "Chess", &mut brand_rc);
 
-    let sep1_x = s(12.0) + s(74.0) + s(8.0);
-    draw_line(mem_dc, sep1_x, cy - s(8.0), sep1_x, cy + s(8.0), hairline, 1);
-
-    let sep2_x = sep1_x + s(8.0) + s(28.0) * 3 + s(4.0) * 3 + s(6.0);
-    draw_line(mem_dc, sep2_x, cy - s(8.0), sep2_x, cy + s(8.0), hairline, 1);
-
-    let sep3_x = w - s(44.0) * 3 - s(8.0);
-    draw_line(mem_dc, sep3_x, cy - s(8.0), sep3_x, cy + s(8.0), hairline, 1);
-
-    let rad = s(6.0);
     for hb in &st.hitboxes {
         let hovered = st.hovered == hb.id;
         let r = hb.rect;
-        let rcx = (r.left + r.right) / 2;
-        let rcy = (r.top + r.bottom) / 2;
-
         match hb.id {
-            HitId::Back | HitId::Forward | HitId::Reload => {
-                if hovered {
-                    fill_round_rect(mem_dc, r, rad, bg_hover, bg_hover);
-                }
-                let col = if hovered { txt_pri } else { txt_mut };
-                let d = s(4.0);
-                match hb.id {
-                    HitId::Back => {
-                        draw_line(mem_dc, rcx + d / 2, rcy - d, rcx - d / 2, rcy, col, stroke_px);
-                        draw_line(mem_dc, rcx - d / 2, rcy, rcx + d / 2, rcy + d, col, stroke_px);
-                    }
-                    HitId::Forward => {
-                        draw_line(mem_dc, rcx - d / 2, rcy - d, rcx + d / 2, rcy, col, stroke_px);
-                        draw_line(mem_dc, rcx + d / 2, rcy, rcx - d / 2, rcy + d, col, stroke_px);
-                    }
-                    HitId::Reload => {
-                        let rr = s(5.0);
-                        draw_circle_outline(mem_dc, rcx, rcy, rr, col, stroke_px);
-                        draw_line(
-                            mem_dc,
-                            rcx + rr - s(2.0),
-                            rcy - rr,
-                            rcx + rr + s(1.0),
-                            rcy - s(1.0),
-                            col,
-                            stroke_px,
-                        );
-                    }
-                    _ => {}
-                }
-            }
             HitId::Home | HitId::Analysis | HitId::Openings => {
                 let active = (hb.id == HitId::Home && st.active_route == ActiveRoute::Home)
                     || (hb.id == HitId::Analysis && st.active_route == ActiveRoute::Analysis)
                     || (hb.id == HitId::Openings && st.active_route == ActiveRoute::Openings);
-                if active {
-                    fill_round_rect(mem_dc, r, rad, bg_raised, bg_raised);
-                    draw_line(mem_dc, r.left + rad, r.top, r.right - rad, r.top, top_hi, 1);
-                    draw_filled_circle(mem_dc, r.left + s(10.0), rcy, s(2.5), accent);
-                } else if hovered {
-                    fill_round_rect(mem_dc, r, rad, bg_hover, bg_hover);
-                }
                 SelectObject(mem_dc, if active { st.font_medium } else { st.font_regular });
-                SetTextColor(mem_dc, if active || hovered { txt_pri } else { txt_sec });
+                SetTextColor(
+                    mem_dc,
+                    if active || hovered {
+                        txt_pri.to_colorref()
+                    } else {
+                        txt_sec.to_colorref()
+                    },
+                );
                 let mut tr = RECT {
                     left: r.left + if active { s(18.0) } else { s(10.0) },
                     top: r.top,
@@ -135,25 +461,18 @@ pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
             }
             HitId::BoardTheme => {
                 let active = st.board_theme != BoardTheme::Default;
-                if active {
-                    fill_round_rect(mem_dc, r, rad, bg_raised, bg_raised);
-                    draw_line(mem_dc, r.left + rad, r.top, r.right - rad, r.top, top_hi, 1);
-                } else if hovered {
-                    fill_round_rect(mem_dc, r, rad, bg_hover, bg_hover);
-                }
-                let ((lr, lg, lb), (dr, dg, db)) = st.board_theme.swatch_colors();
-                let sw = s(6.0);
-                let sx = r.left + s(8.0);
-                let sy = rcy - sw;
-                fill_solid_rect(mem_dc, sx, sy, sw, sw, rgb(lr, lg, lb));
-                fill_solid_rect(mem_dc, sx + sw, sy, sw, sw, rgb(dr, dg, db));
-                fill_solid_rect(mem_dc, sx, sy + sw, sw, sw, rgb(dr, dg, db));
-                fill_solid_rect(mem_dc, sx + sw, sy + sw, sw, sw, rgb(lr, lg, lb));
-
                 SelectObject(mem_dc, st.font_regular);
-                SetTextColor(mem_dc, if active || hovered { txt_pri } else { txt_mut });
+                SetTextColor(
+                    mem_dc,
+                    if active || hovered {
+                        txt_pri.to_colorref()
+                    } else {
+                        txt_mut.to_colorref()
+                    },
+                );
+                let sw = s(6.0);
                 let mut tr = RECT {
-                    left: sx + sw * 2 + s(6.0),
+                    left: r.left + s(8.0) + sw * 2 + s(6.0),
                     top: r.top,
                     right: r.right - s(4.0),
                     bottom: r.bottom,
@@ -161,83 +480,19 @@ pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
                 draw_text_str(mem_dc, st.board_theme.label(), &mut tr);
             }
             HitId::HideElo => {
-                if st.hide_elo {
-                    fill_round_rect(mem_dc, r, rad, bg_raised, bg_raised);
-                    draw_line(mem_dc, r.left + rad, r.top, r.right - rad, r.top, top_hi, 1);
-                } else if hovered {
-                    fill_round_rect(mem_dc, r, rad, bg_hover, bg_hover);
-                }
                 SelectObject(mem_dc, if st.hide_elo { st.font_medium } else { st.font_regular });
-                SetTextColor(mem_dc, if st.hide_elo || hovered { txt_pri } else { txt_mut });
+                SetTextColor(
+                    mem_dc,
+                    if st.hide_elo || hovered {
+                        txt_pri.to_colorref()
+                    } else {
+                        txt_mut.to_colorref()
+                    },
+                );
                 let mut tr = r;
                 draw_text_centered(mem_dc, "Hide ELO", &mut tr);
             }
-            HitId::Mute => {
-                if st.muted {
-                    fill_round_rect(mem_dc, r, rad, bg_raised, bg_raised);
-                    draw_line(mem_dc, r.left + rad, r.top, r.right - rad, r.top, top_hi, 1);
-                } else if hovered {
-                    fill_round_rect(mem_dc, r, rad, bg_hover, bg_hover);
-                }
-                let col = if st.muted {
-                    accent
-                } else if hovered {
-                    txt_pri
-                } else {
-                    txt_mut
-                };
-                fill_solid_rect(mem_dc, rcx - s(5.0), rcy - s(2.0), s(3.0), s(4.0), col);
-                draw_line(mem_dc, rcx - s(2.0), rcy - s(2.0), rcx + s(1.0), rcy - s(5.0), col, stroke_px);
-                draw_line(mem_dc, rcx + s(1.0), rcy - s(5.0), rcx + s(1.0), rcy + s(5.0), col, stroke_px);
-                draw_line(mem_dc, rcx + s(1.0), rcy + s(5.0), rcx - s(2.0), rcy + s(2.0), col, stroke_px);
-                if st.muted {
-                    draw_line(mem_dc, rcx + s(3.0), rcy - s(2.5), rcx + s(7.0), rcy + s(2.5), col, stroke_px);
-                    draw_line(mem_dc, rcx + s(7.0), rcy - s(2.5), rcx + s(3.0), rcy + s(2.5), col, stroke_px);
-                } else {
-                    draw_line(mem_dc, rcx + s(4.0), rcy - s(2.5), rcx + s(4.0), rcy + s(2.5), col, stroke_px);
-                    draw_line(mem_dc, rcx + s(7.0), rcy - s(4.0), rcx + s(7.0), rcy + s(4.0), col, stroke_px);
-                }
-            }
-            HitId::Minimize => {
-                if hovered {
-                    fill_solid_rect(mem_dc, r.left, r.top, r.right - r.left, r.bottom - r.top - 1, bg_hover);
-                }
-                let col = if hovered { txt_pri } else { txt_sec };
-                let d = s(5.0);
-                draw_line(mem_dc, rcx - d, rcy, rcx + d, rcy, col, stroke_px);
-            }
-            HitId::Maximize => {
-                if hovered {
-                    fill_solid_rect(mem_dc, r.left, r.top, r.right - r.left, r.bottom - r.top - 1, bg_hover);
-                }
-                let col = if hovered { txt_pri } else { txt_sec };
-                let d = s(4.5);
-                if st.maximized {
-                    draw_rect_outline(
-                        mem_dc,
-                        rcx - d,
-                        rcy - d + s(1.5),
-                        d * 2 - s(2.0),
-                        d * 2 - s(2.0),
-                        col,
-                        stroke_px,
-                    );
-                    draw_line(mem_dc, rcx - d + s(2.0), rcy - d - s(0.5), rcx + d, rcy - d - s(0.5), col, stroke_px);
-                    draw_line(mem_dc, rcx + d, rcy - d - s(0.5), rcx + d, rcy + d - s(2.5), col, stroke_px);
-                } else {
-                    draw_rect_outline(mem_dc, rcx - d, rcy - d, d * 2, d * 2, col, stroke_px);
-                }
-            }
-            HitId::Close => {
-                if hovered {
-                    fill_solid_rect(mem_dc, r.left, r.top, r.right - r.left, r.bottom - r.top - 1, close_red);
-                }
-                let col = if hovered { rgb(255, 255, 255) } else { txt_sec };
-                let d = s(4.5);
-                draw_line(mem_dc, rcx - d, rcy - d, rcx + d, rcy + d, col, stroke_px);
-                draw_line(mem_dc, rcx + d, rcy - d, rcx - d, rcy + d, col, stroke_px);
-            }
-            HitId::Drag | HitId::None => {}
+            _ => {}
         }
     }
 
@@ -245,77 +500,6 @@ pub unsafe fn paint_titlebar(hwnd: HWND, hdc: HDC, st: &TitlebarState) {
     SelectObject(mem_dc, old_bmp);
     let _ = DeleteObject(bmp);
     let _ = DeleteDC(mem_dc);
-}
-
-unsafe fn draw_pawn_emblem(hdc: HDC, cx: i32, cy: i32, scale: f64, col: COLORREF) {
-    let s = |v: f64| (v * scale).round() as i32;
-    draw_filled_circle(hdc, cx, cy - s(4.5), s(3.0), col);
-    fill_solid_rect(hdc, cx - s(3.5), cy - s(1.5), s(7.0), s(2.0), col);
-    fill_solid_rect(hdc, cx - s(2.5), cy + s(0.5), s(5.0), s(4.0), col);
-    fill_solid_rect(hdc, cx - s(5.0), cy + s(4.0), s(10.0), s(2.5), col);
-}
-
-unsafe fn draw_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32, col: COLORREF, width: i32) {
-    let pen: HPEN = CreatePen(PS_SOLID, width, col);
-    let old = SelectObject(hdc, pen);
-    let _ = MoveToEx(hdc, x1, y1, None);
-    let _ = LineTo(hdc, x2, y2);
-    SelectObject(hdc, old);
-    let _ = DeleteObject(pen);
-}
-
-unsafe fn fill_solid_rect(hdc: HDC, x: i32, y: i32, w: i32, h: i32, col: COLORREF) {
-    let br: HBRUSH = CreateSolidBrush(col);
-    let r = RECT {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    };
-    FillRect(hdc, &r, br);
-    let _ = DeleteObject(br);
-}
-
-unsafe fn fill_round_rect(hdc: HDC, r: RECT, radius: i32, fill: COLORREF, border: COLORREF) {
-    let br = CreateSolidBrush(fill);
-    let pen = CreatePen(PS_SOLID, 1, border);
-    let old_b = SelectObject(hdc, br);
-    let old_p = SelectObject(hdc, pen);
-    let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
-    SelectObject(hdc, old_b);
-    SelectObject(hdc, old_p);
-    let _ = DeleteObject(br);
-    let _ = DeleteObject(pen);
-}
-
-unsafe fn draw_filled_circle(hdc: HDC, cx: i32, cy: i32, r: i32, col: COLORREF) {
-    let br = CreateSolidBrush(col);
-    let pen = CreatePen(PS_SOLID, 1, col);
-    let old_b = SelectObject(hdc, br);
-    let old_p = SelectObject(hdc, pen);
-    let _ = Ellipse(hdc, cx - r, cy - r, cx + r + 1, cy + r + 1);
-    SelectObject(hdc, old_b);
-    SelectObject(hdc, old_p);
-    let _ = DeleteObject(br);
-    let _ = DeleteObject(pen);
-}
-
-unsafe fn draw_circle_outline(hdc: HDC, cx: i32, cy: i32, r: i32, col: COLORREF, width: i32) {
-    let pen = CreatePen(PS_SOLID, width, col);
-    let old_p = SelectObject(hdc, pen);
-    let null_br = GetStockObject(NULL_BRUSH);
-    let old_b = SelectObject(hdc, null_br);
-    let _ = Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
-    SelectObject(hdc, old_b);
-    SelectObject(hdc, old_p);
-    let _ = DeleteObject(pen);
-}
-
-unsafe fn draw_rect_outline(hdc: HDC, x: i32, y: i32, w: i32, h: i32, col: COLORREF, width: i32) {
-    draw_line(hdc, x, y, x + w, y, col, width);
-    draw_line(hdc, x + w, y, x + w, y + h, col, width);
-    draw_line(hdc, x + w, y + h, x, y + h, col, width);
-    draw_line(hdc, x, y + h, x, y, col, width);
 }
 
 unsafe fn draw_text_str(hdc: HDC, text: &str, rc: &mut RECT) {

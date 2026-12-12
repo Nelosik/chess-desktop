@@ -2,6 +2,8 @@ package com.nelosik.chess;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -292,6 +294,17 @@ public final class MainActivity extends Activity implements BottomBarView.Listen
             mainHandler.post(() -> {
                 if (sigmaInitialized && sigmaSection == SigmaSection.GAMES) {
                     sigmaView.evaluateJavascript(PageScripts.REFRESH_CHESSIGMA_JS, null);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openExternal(String url) {
+            if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) return;
+            mainHandler.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception ignored) {
                 }
             });
         }
