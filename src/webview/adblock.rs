@@ -123,41 +123,41 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use crate::config::data_dir;
     use webkit2gtk::{
-        UserContentFilterStore, UserContentFilterStoreExt, UserContentManagerExt, WebViewExt,
+        UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
+        WebViewExt,
     };
     use wry::{WebView, WebViewExtUnix};
 
     const BLOCKED_DOMAINS: &[&str] = &[
-        "doubleclick\\.net",
-        "googlesyndication\\.com",
-        "googleadservices\\.com",
-        "googletagmanager\\.com",
-        "google-analytics\\.com",
-        "googletagservices\\.com",
-        "amazon-adsystem\\.com",
-        "adnxs\\.com",
-        "criteo\\.com",
-        "criteo\\.net",
-        "pubmatic\\.com",
-        "rubiconproject\\.com",
-        "taboola\\.com",
-        "outbrain\\.com",
-        "scorecardresearch\\.com",
-        "quantserve\\.com",
-        "facebook\\.net",
-        "hotjar\\.com",
-        "sentry\\.io",
-        "braze\\.com",
-        "branch\\.io",
-        "adsrvr\\.org",
-        "openx\\.net",
-        "casalemedia\\.com",
-        "smartadserver\\.com",
-        "3lift\\.com",
-        "bidswitch\\.net",
-        "sharethrough\\.com",
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "googletagmanager.com",
+        "google-analytics.com",
+        "googletagservices.com",
+        "amazon-adsystem.com",
+        "adnxs.com",
+        "criteo.com",
+        "criteo.net",
+        "pubmatic.com",
+        "rubiconproject.com",
+        "taboola.com",
+        "outbrain.com",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "facebook.net",
+        "hotjar.com",
+        "sentry.io",
+        "braze.com",
+        "branch.io",
+        "adsrvr.org",
+        "openx.net",
+        "casalemedia.com",
+        "smartadserver.com",
+        "3lift.com",
+        "bidswitch.net",
+        "sharethrough.com",
         "prebid",
     ];
 
@@ -167,32 +167,53 @@ mod platform {
             return;
         };
 
-        let store_dir = data_dir().join("content_filters");
-        let _ = std::fs::create_dir_all(&store_dir);
-        let store = UserContentFilterStore::new(&store_dir.to_string_lossy());
+        let list = BLOCKED_DOMAINS
+            .iter()
+            .map(|d| format!("\"{d}\""))
+            .collect::<Vec<_>>()
+            .join(",");
 
-        let mut rules = String::from("[");
-        for (idx, pattern) in BLOCKED_DOMAINS.iter().enumerate() {
-            if idx > 0 {
-                rules.push(',');
-            }
-            rules.push_str(&format!(
-                "{{\"trigger\":{{\"url-filter\":\".*{pattern}.*\"}},\"action\":{{\"type\":\"block\"}}}}"
-            ));
-        }
-        rules.push(']');
-
-        let bytes = gtk::glib::Bytes::from(rules.as_bytes());
-        store.save(
-            "chess-adblock",
-            &bytes,
-            None::<&gtk::gio::Cancellable>,
-            move |res| {
-                if let Ok(filter) = res {
-                    manager.add_filter(&filter);
-                }
-            },
+        let script_src = format!(
+            "(() => {{\
+                const blocked = [{list}];\
+                const isBlocked = (u) => {{\
+                    if (!u) return false;\
+                    const s = String(u).toLowerCase();\
+                    return blocked.some(b => s.includes(b));\
+                }};\
+                const origFetch = window.fetch;\
+                if (origFetch) {{\
+                    window.fetch = function(input, init) {{\
+                        const url = typeof input === 'string' ? input : (input && input.url);\
+                        if (isBlocked(url)) return Promise.resolve(new Response('', {{ status: 204 }}));\
+                        return origFetch.apply(this, arguments);\
+                    }};\
+                }}\
+                const origOpen = XMLHttpRequest.prototype.open;\
+                XMLHttpRequest.prototype.open = function(m, url) {{\
+                    this.__chessBlocked = isBlocked(url);\
+                    return origOpen.apply(this, arguments);\
+                }};\
+                const origSend = XMLHttpRequest.prototype.send;\
+                XMLHttpRequest.prototype.send = function() {{\
+                    if (this.__chessBlocked) return;\
+                    return origSend.apply(this, arguments);\
+                }};\
+                if (navigator.sendBeacon) {{\
+                    const origBeacon = navigator.sendBeacon.bind(navigator);\
+                    navigator.sendBeacon = (url, data) => isBlocked(url) ? true : origBeacon(url, data);\
+                }}\
+            }})();"
         );
+
+        let script = UserScript::new(
+            &script_src,
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        );
+        manager.add_script(&script);
     }
 
     pub fn suspend(_webview: &WebView) {}
