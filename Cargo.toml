@@ -2,12 +2,14 @@
 name = "chess"
 version = "0.1.0"
 edition = "2021"
-description = "Lightweight Windows desktop client for Chess.com with integrated Chessigma analysis"
+description = "Lightweight desktop client for Chess.com with integrated Chessigma analysis"
 license-file = "LICENSE"
 
 [dependencies]
 tao = "0.30"
 wry = "0.47"
+
+[target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.33"
 windows-core = "0.58"
 windows = { version = "0.58", features = [
@@ -21,8 +23,12 @@ windows = { version = "0.58", features = [
     "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
-[build-dependencies]
+[target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = { version = "=2.0.1", features = ["v2_38"] }
 
 [profile.release]
 opt-level = "z"

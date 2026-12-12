@@ -3,6 +3,7 @@ pub mod inject;
 
 use crate::app::AppEvent;
 use crate::config::data_dir;
+use crate::ui::NativeTitlebar;
 use std::path::PathBuf;
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
@@ -35,6 +36,7 @@ impl Tab {
 }
 
 pub fn configure_browser_flags() {
+    #[cfg(target_os = "windows")]
     std::env::set_var(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
         "--enable-gpu-rasterization --enable-zero-copy --enable-accelerated-2d-canvas --process-per-site --renderer-process-limit=2 --disable-background-networking --disable-default-apps --disable-sync --disable-component-update --disable-features=Translate,OptimizationHints,BackForwardCache --enable-features=IntensiveWakeUpThrottling --disk-cache-size=67108864 --media-cache-size=16777216 --js-flags=--max-old-space-size=128",
@@ -56,6 +58,7 @@ pub fn chessigma_url(username: &str) -> String {
     }
 }
 
+#[allow(unused_variables)]
 pub fn build_tab(
     tab: Tab,
     visible: bool,
@@ -64,14 +67,14 @@ pub fn build_tab(
     muted: bool,
     web_context: &mut WebContext,
     window: &Window,
+    titlebar: &NativeTitlebar,
     proxy: &EventLoopProxy<AppEvent>,
 ) -> Result<WebView, wry::Error> {
     let ipc_proxy = proxy.clone();
     let load_proxy = proxy.clone();
     let url = tab.initial_url(username);
 
-    let view = WebViewBuilder::with_web_context(web_context)
-        .with_bounds(bounds)
+    let builder = WebViewBuilder::with_web_context(web_context)
         .with_visible(visible)
         .with_background_color(tab.background())
         .with_devtools(false)
@@ -84,8 +87,16 @@ pub fn build_tab(
                 let _ = load_proxy.send_event(AppEvent::ContentLoaded(tab));
             }
         })
-        .with_url(&url)
-        .build_as_child(window)?;
+        .with_url(&url);
+
+    #[cfg(target_os = "windows")]
+    let view = builder.with_bounds(bounds).build_as_child(window)?;
+
+    #[cfg(target_os = "linux")]
+    let view = {
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(titlebar.content_box())?
+    };
 
     adblock::install_network_adblock(&view);
     if tab == Tab::Home && muted {

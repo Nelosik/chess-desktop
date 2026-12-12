@@ -1,4 +1,4 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod app;
 mod config;
@@ -11,6 +11,7 @@ use config::AppConfig;
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(target_os = "windows")]
 use tao::platform::windows::WindowBuilderExtWindows;
 use tao::window::{Icon, WindowBuilder};
 
@@ -31,11 +32,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_inner_size(PhysicalSize::new(config.width, config.height))
         .with_min_inner_size(LogicalSize::new(760.0, 520.0))
         .with_decorations(false)
-        .with_undecorated_shadow(true)
         .with_resizable(true)
         .with_maximized(config.maximized)
-        .with_window_icon(icon.clone())
-        .with_taskbar_icon(icon);
+        .with_window_icon(icon.clone());
+
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder
+            .with_undecorated_shadow(true)
+            .with_taskbar_icon(icon);
+    }
 
     if let (Some(x), Some(y)) = (config.x, config.y) {
         if (-3000..=10000).contains(&x) && (-3000..=10000).contains(&y) {

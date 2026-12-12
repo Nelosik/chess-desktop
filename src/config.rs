@@ -85,9 +85,21 @@ impl Default for AppConfig {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("chess_rs");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .unwrap_or_else(std::env::temp_dir);
     let dir = base.join("chess_rs");
     let _ = fs::create_dir_all(&dir);

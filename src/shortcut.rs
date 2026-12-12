@@ -1,12 +1,14 @@
 use std::path::PathBuf;
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
-};
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-use windows_core::{Interface, HSTRING, PCWSTR};
 
+#[cfg(target_os = "windows")]
 pub fn ensure_start_menu_shortcut() {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows_core::{Interface, HSTRING, PCWSTR};
+
     let Ok(exe_path) = std::env::current_exe() else {
         return;
     };
@@ -54,3 +56,39 @@ pub fn ensure_start_menu_shortcut() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+pub fn ensure_start_menu_shortcut() {
+    const PAWN_PNG: &[u8] = include_bytes!("../assets/pawn.png");
+
+    let Ok(exe_path) = std::env::current_exe() else {
+        return;
+    };
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+
+    let local_share = PathBuf::from(home).join(".local").join("share");
+    let apps_dir = local_share.join("applications");
+    let icons_dir = local_share
+        .join("icons")
+        .join("hicolor")
+        .join("256x256")
+        .join("apps");
+
+    let _ = std::fs::create_dir_all(&apps_dir);
+    let _ = std::fs::create_dir_all(&icons_dir);
+
+    let icon_path = icons_dir.join("chess-desktop.png");
+    let _ = std::fs::write(&icon_path, PAWN_PNG);
+
+    let desktop_entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Chess\nComment=Chess.com Desktop Client\nExec=\"{}\"\nIcon={}\nTerminal=false\nCategories=Game;BoardGame;\nStartupWMClass=chess\n",
+        exe_path.to_string_lossy(),
+        icon_path.to_string_lossy()
+    );
+    let _ = std::fs::write(apps_dir.join("chess-desktop.desktop"), desktop_entry);
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub fn ensure_start_menu_shortcut() {}

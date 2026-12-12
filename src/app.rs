@@ -13,10 +13,9 @@ use std::thread;
 use std::time::Duration;
 use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::EventLoopProxy;
-use tao::platform::windows::WindowExtWindows;
 use tao::window::Window;
 use wry::dpi::{Position, Size};
-use wry::{MemoryUsageLevel, Rect, WebContext, WebView, WebViewExtWindows};
+use wry::{Rect, WebContext, WebView};
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -50,9 +49,7 @@ impl App {
         let scale = window.scale_factor();
 
         let titlebar = NativeTitlebar::new(
-            window.hwnd(),
-            size.width,
-            scale,
+            &window,
             window.is_maximized(),
             config.hide_elo,
             config.muted,
@@ -70,6 +67,7 @@ impl App {
             config.muted,
             &mut web_context,
             &window,
+            &titlebar,
             &proxy,
         )?;
 
@@ -99,7 +97,7 @@ impl App {
             if !self.is_minimized {
                 self.is_minimized = true;
                 if let Some(home) = &self.tabs[Tab::Home.index()] {
-                    let _ = home.set_memory_usage_level(MemoryUsageLevel::Low);
+                    adblock::set_memory_low(home);
                 }
                 if let Some(analysis) = &self.tabs[Tab::Analysis.index()] {
                     adblock::suspend(analysis);
@@ -112,9 +110,7 @@ impl App {
             self.is_minimized = false;
             if let Some(view) = &self.tabs[self.active_tab.index()] {
                 match self.active_tab {
-                    Tab::Home => {
-                        let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
-                    }
+                    Tab::Home => adblock::set_memory_normal(view),
                     Tab::Analysis => adblock::resume(view),
                 }
             }
@@ -122,9 +118,12 @@ impl App {
 
         let scale = self.window.scale_factor();
         self.titlebar.resize(new_size.width, scale);
-        let rect = content_rect(new_size, scale);
-        for view in self.tabs.iter().flatten() {
-            let _ = view.set_bounds(rect);
+        #[cfg(target_os = "windows")]
+        {
+            let rect = content_rect(new_size, scale);
+            for view in self.tabs.iter().flatten() {
+                let _ = view.set_bounds(rect);
+            }
         }
 
         let maximized = self.window.is_maximized();
@@ -146,9 +145,12 @@ impl App {
     pub fn on_scale_changed(&mut self, scale: f64) {
         let size = self.window.inner_size();
         self.titlebar.resize(size.width, scale);
-        let rect = content_rect(size, scale);
-        for view in self.tabs.iter().flatten() {
-            let _ = view.set_bounds(rect);
+        #[cfg(target_os = "windows")]
+        {
+            let rect = content_rect(size, scale);
+            for view in self.tabs.iter().flatten() {
+                let _ = view.set_bounds(rect);
+            }
         }
     }
 
@@ -165,6 +167,7 @@ impl App {
             self.config.muted,
             &mut self.web_context,
             &self.window,
+            &self.titlebar,
             &self.proxy,
         ) {
             self.analysis_user = self.config.username.clone();
@@ -382,9 +385,7 @@ impl App {
             if let Some(current) = &self.tabs[self.active_tab.index()] {
                 let _ = current.set_visible(false);
                 match self.active_tab {
-                    Tab::Home => {
-                        let _ = current.set_memory_usage_level(MemoryUsageLevel::Low);
-                    }
+                    Tab::Home => adblock::set_memory_low(current),
                     Tab::Analysis => adblock::suspend(current),
                 }
             }
@@ -399,6 +400,7 @@ impl App {
                 self.config.muted,
                 &mut self.web_context,
                 &self.window,
+                &self.titlebar,
                 &self.proxy,
             ) {
                 if target == Tab::Analysis {
@@ -408,11 +410,10 @@ impl App {
             }
         } else if let Some(view) = &self.tabs[target.index()] {
             match target {
-                Tab::Home => {
-                    let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
-                }
+                Tab::Home => adblock::set_memory_normal(view),
                 Tab::Analysis => adblock::resume(view),
             }
+            #[cfg(target_os = "windows")]
             let _ = view.set_bounds(rect);
             let _ = view.set_visible(true);
             let _ = view.focus();
