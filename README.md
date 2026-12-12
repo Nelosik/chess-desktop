@@ -6,9 +6,9 @@ Lightweight client for Chess.com with built-in Chessigma analysis and openings â
 
 Grab the latest prebuilt binaries from [Releases](https://github.com/Nelosik/chess-desktop/releases/latest):
 
-- **Windows:** `Chess.exe` (~530 KB, standalone, creates a Start Menu shortcut automatically)
+- **Windows:** `Chess.exe` (~535 KB, standalone, creates a Start Menu shortcut automatically)
+- **Linux (x86_64):** `Chess-x86_64.AppImage` (portable AppImage, GTK3 + WebKitGTK, creates a `.desktop` launcher entry automatically)
 - **Android:** `Chess.apk` (~33 KB, Android 7.0+ / API 24+)
-- **Linux (x86_64):** build natively with `./linux/build.sh` (GTK3 + WebKitGTK, creates a `.desktop` launcher entry automatically)
 
 ## Features
 
@@ -42,7 +42,7 @@ Requires GTK3 and WebKitGTK 4.1 development headers (`libgtk-3-dev libwebkit2gtk
 ./linux/build.sh
 ```
 
-Output: `chess-linux-x86_64` (and `chess-linux-x86_64.tar.gz`). Running it automatically installs its icon and `.desktop` launcher entry under `~/.local/share/applications/`.
+Output: `Chess-x86_64.AppImage` and `chess-linux-x86_64`. Running it automatically installs its icon and `.desktop` launcher entry under `~/.local/share/applications/`.
 
 ### Android
 
