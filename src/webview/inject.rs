@@ -227,31 +227,6 @@ pub const INIT_SCRIPT: &str = r#"
     .board-layout-main {
       --ad-width: 0px !important;
     }
-
-    .chess-rs-sigma-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      height: 36px;
-      padding: 0 14px;
-      border-radius: 8px;
-      border: 1px solid rgba(129, 182, 76, 0.45);
-      background: #262421;
-      color: #efe9de;
-      font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-      margin-top: 8px;
-      width: 100%;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .chess-rs-sigma-btn:hover {
-      background: #302d29;
-      border-color: #81b64c;
-    }
   `;
 
   function injectAdblockCss() {
@@ -295,19 +270,21 @@ pub const INIT_SCRIPT: &str = r#"
       }
     });
 
-    document.querySelectorAll('a[href*="/analysis/game/"], button[class*="game-review"], .game-over-review-button-component, [data-cy="game-over-modal-review-button"]').forEach(btn => {
-      const parent = btn.parentElement;
-      if (!parent || parent.querySelector('.chess-rs-sigma-btn')) return;
-      const sigma = document.createElement('button');
-      sigma.type = 'button';
-      sigma.className = 'chess-rs-sigma-btn';
-      sigma.textContent = 'Analyze on Chessigma';
-      sigma.addEventListener('click', (e) => {
+    document.querySelectorAll('a[href*="/analysis/game/"], button[class*="game-review"], [data-cy="game-over-modal-review-button"]').forEach(el => {
+      const btn = el.matches('a, button') ? el : el.querySelector('a, button');
+      if (!btn || btn.dataset.chessSigmaBound === '1') return;
+      btn.dataset.chessSigmaBound = '1';
+      btn.addEventListener('click', (e) => {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         if (window.ipc) window.ipc.postMessage('open:chessigma');
-      });
-      parent.appendChild(sigma);
+      }, true);
+      const label = btn.querySelector('span:not([class*="icon"])');
+      if (label && /review/i.test(label.textContent || '')) {
+        label.textContent = 'Analyze';
+      } else if (/review/i.test((btn.textContent || '').trim()) && btn.children.length === 0) {
+        btn.textContent = 'Analyze';
+      }
     });
   }
 
@@ -447,6 +424,20 @@ pub const HIDE_ELO_ON_JS: &str = r#"
           box.style.setProperty('display', 'none', 'important');
         }
         continue;
+      }
+      if (/^(rating|ranking)$/i.test(raw.trim())) {
+        const modal = p.closest('[class*="game-over"], [class*="modal"], [role="dialog"]');
+        if (modal) {
+          let box = p.parentElement;
+          while (box && box !== modal && !/\d{3,4}/.test(box.textContent || '')) {
+            box = box.parentElement;
+          }
+          if (box && box !== modal && (box.textContent || '').length < 40) {
+            box.setAttribute('data-chess-elo-hidden', '1');
+            box.style.setProperty('display', 'none', 'important');
+            continue;
+          }
+        }
       }
       if (parenEloRe.test(raw)) {
         parenEloRe.lastIndex = 0;
