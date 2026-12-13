@@ -391,6 +391,7 @@ pub const INIT_SCRIPT: &str = r#"
 pub const HIDE_ELO_ON_JS: &str = r#"
 (() => {
   if (!location.hostname.endsWith('chess.com')) return;
+  window.__chessHideElo = true;
   let el = document.getElementById('chess-rs-hide-elo');
   if (!el) {
     el = document.createElement('style');
@@ -398,28 +399,96 @@ pub const HIDE_ELO_ON_JS: &str = r#"
     el.textContent = `
       .user-tagline-rating,
       [data-cy="user-tagline-rating"],
+      [data-test-element="user-tagline-rating"],
       .player-rating,
       .rating-score-component,
       .rating-score-rating,
       .rating-score-change,
       .game-over-rating-component,
+      .live-game-over-rating,
+      .game-over-modal-rating,
       .archive-tab-rating,
       .seek-graph-rating,
-      .live-game-over-rating,
+      .open-seeks-rating,
+      .challenge-rating,
+      .chat-message-rating,
+      .stat-section-rating,
+      .stats-rating,
+      .profile-card-rating,
       [class*="rating-change"],
-      [class*="user-rating"] {
+      [class*="user-rating"],
+      [class*="player-rating"],
+      [class*="rating-value"],
+      [class*="rating-diff"],
+      [class*="game-over-rating"] {
         display: none !important;
       }
     `;
     (document.head || document.documentElement).appendChild(el);
+  }
+  if (!window.__chessEloOrig) window.__chessEloOrig = new Map();
+  const deltaRe = /(win\s*[+-]?\d+\s*\/\s*draw\s*[+-]?\d+\s*\/\s*lose\s*[+-]?\d+|wygrana\s*[+-]?\d+\s*\/\s*remis\s*[+-]?\d+\s*\/\s*przegrana\s*[+-]?\d+|new\s+rating\s*[: ]+\d+)/i;
+  const parenEloRe = /\s*\(\s*\d{3,4}\s*\??\s*\)/g;
+  const scrub = () => {
+    if (!window.__chessHideElo || !document.body) return;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const p = node.parentElement;
+      if (!p) continue;
+      const tag = p.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA' || tag === 'INPUT' || p.isContentEditable) continue;
+      const raw = node.nodeValue || '';
+      if (!raw || raw.length > 260) continue;
+      if (deltaRe.test(raw)) {
+        const box = p.closest('div,p,span,li') || p;
+        if (box && !box.querySelector('wc-chess-board,chess-board')) {
+          box.setAttribute('data-chess-elo-hidden', '1');
+          box.style.setProperty('display', 'none', 'important');
+        }
+        continue;
+      }
+      if (parenEloRe.test(raw)) {
+        parenEloRe.lastIndex = 0;
+        const cleaned = raw.replace(parenEloRe, '');
+        if (cleaned !== raw) {
+          if (!window.__chessEloOrig.has(node)) window.__chessEloOrig.set(node, raw);
+          node.nodeValue = cleaned;
+        }
+      }
+    }
+  };
+  scrub();
+  if (!window.__chessEloObs) {
+    let t = null;
+    window.__chessEloObs = new MutationObserver(() => {
+      if (!window.__chessHideElo || t) return;
+      t = setTimeout(() => { t = null; scrub(); }, 120);
+    });
+    window.__chessEloObs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   }
 })();
 "#;
 
 pub const HIDE_ELO_OFF_JS: &str = r#"
 (() => {
+  window.__chessHideElo = false;
   const el = document.getElementById('chess-rs-hide-elo');
   if (el) el.remove();
+  if (window.__chessEloObs) {
+    window.__chessEloObs.disconnect();
+    window.__chessEloObs = null;
+  }
+  document.querySelectorAll('[data-chess-elo-hidden="1"]').forEach(box => {
+    box.style.removeProperty('display');
+    box.removeAttribute('data-chess-elo-hidden');
+  });
+  if (window.__chessEloOrig) {
+    window.__chessEloOrig.forEach((orig, node) => {
+      try { if (node && node.isConnected) node.nodeValue = orig; } catch (_) {}
+    });
+    window.__chessEloOrig.clear();
+  }
 })();
 "#;
 
