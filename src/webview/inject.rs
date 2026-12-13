@@ -241,10 +241,15 @@ pub const INIT_SCRIPT: &str = r#"
     document.querySelectorAll('a, button, span').forEach(el => {
       const txt = (el.textContent || '').trim();
       if (txt === 'Remove Ads' || txt === 'Usuń reklamy') {
-        const box = el.closest('aside, section, [class*="ad"], [class*="banner"], [class*="sidebar"], div');
-        if (box && box.offsetHeight > 40 && box.offsetHeight < 900 && !box.querySelector('wc-chess-board, chess-board')) {
-          box.style.setProperty('display', 'none', 'important');
+        let cur = el.parentElement;
+        let target = null;
+        for (let i = 0; i < 6 && cur && cur !== document.body; i++) {
+          if (cur.querySelector('wc-chess-board, chess-board, .game-over-modal-content')) break;
+          const r = cur.getBoundingClientRect();
+          if (r.width > 80 && r.width < 560 && r.height > 40 && r.height < 640) target = cur;
+          cur = cur.parentElement;
         }
+        if (target) target.style.setProperty('display', 'none', 'important');
       }
       if (txt === 'Upgrade' || txt === 'Free Trial' || txt === 'Start Free Trial' || txt === 'Try Diamond' || txt === 'Go Diamond') {
         const link = el.closest('a, button');
@@ -270,8 +275,7 @@ pub const INIT_SCRIPT: &str = r#"
       }
     });
 
-    document.querySelectorAll('a[href*="/analysis/game/"], button[class*="game-review"], [data-cy="game-over-modal-review-button"]').forEach(el => {
-      const btn = el.matches('a, button') ? el : el.querySelector('a, button');
+    const bindSigma = (btn) => {
       if (!btn || btn.dataset.chessSigmaBound === '1') return;
       btn.dataset.chessSigmaBound = '1';
       btn.addEventListener('click', (e) => {
@@ -279,11 +283,22 @@ pub const INIT_SCRIPT: &str = r#"
         e.stopImmediatePropagation();
         if (window.ipc) window.ipc.postMessage('open:chessigma');
       }, true);
-      const label = btn.querySelector('span:not([class*="icon"])');
-      if (label && /review/i.test(label.textContent || '')) {
-        label.textContent = 'Analyze';
-      } else if (/review/i.test((btn.textContent || '').trim()) && btn.children.length === 0) {
-        btn.textContent = 'Analyze';
+      const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        if (/game\s*review|review\s*game/i.test(n.nodeValue || '')) {
+          n.nodeValue = 'Analyze on Chessigma';
+        }
+      }
+    };
+
+    document.querySelectorAll('a[href*="/analysis/game/"], button[class*="game-review"], [data-cy="game-over-modal-review-button"]').forEach(el => {
+      bindSigma(el.matches('a, button') ? el : el.querySelector('a, button'));
+    });
+    document.querySelectorAll('a, button').forEach(btn => {
+      const t = (btn.textContent || '').trim();
+      if (/^(game\s*review|review\s*game)$/i.test(t)) {
+        bindSigma(btn);
       }
     });
   }
